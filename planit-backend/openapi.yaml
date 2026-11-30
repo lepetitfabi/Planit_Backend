@@ -1,0 +1,1019 @@
+openapi: 3.0.3
+info:
+  title: Planit API
+  version: 0.1.0
+  description: >
+    REST-API der Festival-Orga-App Planit. Stand: Etappe 7 (Auth, Events, Personen, Einladungen, Dashboard, Schichtplan, Benachrichtigungen).
+    Authentifizierung per `Authorization: Bearer <accessToken>`.
+servers:
+  - url: http://localhost:3000/api/v1
+tags:
+  - name: Auth
+  - name: Konto
+  - name: Events
+  - name: Mitglieder
+  - name: Personen
+  - name: Einladungen
+  - name: Dashboard
+  - name: Schichtplan
+paths:
+  /health:
+    get:
+      summary: Healthcheck
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { type: object, properties: { status: { type: string, example: ok } } }
+
+  /auth/register:
+    post:
+      tags: [Auth]
+      summary: Account erstellen
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RegisterRequest' }
+      responses:
+        '201':
+          description: Account erstellt und angemeldet
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AuthResponse' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '409': { description: E-Mail bereits registriert (EMAIL_TAKEN), content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '429': { $ref: '#/components/responses/RateLimited' }
+
+  /auth/login:
+    post:
+      tags: [Auth]
+      summary: Anmelden
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/LoginRequest' }
+      responses:
+        '200':
+          description: Angemeldet
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AuthResponse' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { description: Falsche Zugangsdaten (INVALID_CREDENTIALS), content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '429': { $ref: '#/components/responses/RateLimited' }
+
+  /auth/refresh:
+    post:
+      tags: [Auth]
+      summary: Token erneuern (Refresh-Token wird rotiert)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RefreshRequest' }
+      responses:
+        '200':
+          description: Neues Token-Paar
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TokenPair' }
+        '401': { description: REFRESH_INVALID, REFRESH_EXPIRED oder REFRESH_REUSED, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+
+  /auth/logout:
+    post:
+      tags: [Auth]
+      summary: Abmelden (Token-Familie sperren)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RefreshRequest' }
+      responses:
+        '204': { description: Abgemeldet }
+
+  /me:
+    get:
+      tags: [Konto]
+      summary: Angemeldeten User laden
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200':
+          description: User
+          content:
+            application/json:
+              schema:
+                type: object
+                properties: { user: { $ref: '#/components/schemas/User' } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+  /events:
+    get:
+      tags: [Events]
+      summary: Events des Users (für das Dropdown im Header)
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200':
+          description: Liste
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: '#/components/schemas/EventSummary' } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+    post:
+      tags: [Events]
+      summary: Neues Event erstellen (Ersteller wird Admin)
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateEventRequest' }
+      responses:
+        '201':
+          description: Event erstellt
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/EventSummary' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+  /events/{eventId}:
+    parameters:
+      - $ref: '#/components/parameters/EventId'
+    get:
+      tags: [Events]
+      summary: Event-Details inkl. Modulen und eigener Rolle
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200':
+          description: Event
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/EventDetail' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    patch:
+      tags: [Events]
+      summary: Event ändern (nur Admin)
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/UpdateEventRequest' }
+      responses:
+        '200':
+          description: Aktualisiertes Event
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/EventDetail' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /events/{eventId}/modules:
+    parameters:
+      - $ref: '#/components/parameters/EventId'
+    get:
+      tags: [Events]
+      summary: Module des Events
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200':
+          description: Modulliste
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: '#/components/schemas/ModuleState' } }
+    put:
+      tags: [Events]
+      summary: Module aktivieren/deaktivieren (nur Admin)
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [modules]
+              properties:
+                modules:
+                  type: array
+                  items:
+                    type: object
+                    required: [key, enabled]
+                    properties: { key: { type: string, example: schichtplan }, enabled: { type: boolean } }
+      responses:
+        '200':
+          description: Neuer Stand
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: '#/components/schemas/ModuleState' } }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /events/{eventId}/members:
+    parameters:
+      - $ref: '#/components/parameters/EventId'
+    get:
+      tags: [Mitglieder]
+      summary: Mitglieder (E-Mail nur für Admins sichtbar)
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200':
+          description: Liste
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: '#/components/schemas/Member' } }
+
+  /events/{eventId}/members/{userId}:
+    parameters:
+      - $ref: '#/components/parameters/EventId'
+      - { name: userId, in: path, required: true, schema: { type: integer } }
+    patch:
+      tags: [Mitglieder]
+      summary: Rolle ändern, z. B. weiteren Admin ernennen (nur Admin; letzter Admin geschützt)
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [role]
+              properties: { role: { $ref: '#/components/schemas/Role' } }
+      responses:
+        '200':
+          description: Mitgliederliste
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: '#/components/schemas/Member' } }
+        '409': { description: LAST_ADMIN, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+    delete:
+      tags: [Mitglieder]
+      summary: Mitglied entfernen (Person bleibt als verwalteter Helfer erhalten)
+      security: [{ bearerAuth: [] }]
+      responses:
+        '204': { description: Entfernt }
+        '409': { description: LAST_ADMIN, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+
+  /events/{eventId}/persons:
+    parameters:
+      - $ref: '#/components/parameters/EventId'
+    get:
+      tags: [Personen]
+      summary: Personen des Events (Admins sehen zusätzlich Rolle und aktiven Einladungslink)
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200':
+          description: Liste
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: '#/components/schemas/Person' } }
+    post:
+      tags: [Personen]
+      summary: Verwaltete Person ohne Account anlegen (nur Admin)
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [displayName]
+              properties: { displayName: { type: string, maxLength: 100 } }
+      responses:
+        '201':
+          description: Angelegt
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Person' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /events/{eventId}/persons/{personId}:
+    parameters:
+      - $ref: '#/components/parameters/EventId'
+      - { name: personId, in: path, required: true, schema: { type: integer } }
+    patch:
+      tags: [Personen]
+      summary: Person umbenennen (nur Admin)
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [displayName]
+              properties: { displayName: { type: string } }
+      responses:
+        '200': { description: Umbenannt }
+        '404': { description: PERSON_NOT_FOUND, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+    delete:
+      tags: [Personen]
+      summary: Verwaltete Person löschen (nur Admin; Personen mit Account zuerst als Mitglied entfernen)
+      security: [{ bearerAuth: [] }]
+      responses:
+        '204': { description: Gelöscht }
+        '409': { description: PERSON_HAS_ACCOUNT, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+
+  /events/{eventId}/persons/{personId}/merge:
+    parameters:
+      - $ref: '#/components/parameters/EventId'
+      - { name: personId, in: path, required: true, schema: { type: integer }, description: Ziel-Person (bleibt erhalten) }
+    post:
+      tags: [Personen]
+      summary: Quell-Person in diese Person zusammenführen (nur Admin)
+      description: >
+        Ein Account der Quell-Person geht auf die Ziel-Person über, die Quell-Person wird gelöscht.
+        Fehler: MERGE_BOTH_ACCOUNTS (409), MERGE_CONFLICTS (409, `details` listet Konflikte), MERGE_SAME_PERSON (400).
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [sourcePersonId]
+              properties: { sourcePersonId: { type: integer } }
+      responses:
+        '200':
+          description: Zusammengeführt
+          content:
+            application/json:
+              schema:
+                type: object
+                properties: { personId: { type: integer }, userId: { type: integer, nullable: true } }
+        '409': { description: Konflikt, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+
+  /events/{eventId}/invitations:
+    parameters:
+      - $ref: '#/components/parameters/EventId'
+    get:
+      tags: [Einladungen]
+      summary: Einladungen des Events mit Status (nur Admin; ohne Token)
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200':
+          description: Liste
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: '#/components/schemas/Invitation' } }
+    post:
+      tags: [Einladungen]
+      summary: Einladungslink erzeugen (nur Admin)
+      description: >
+        `type=event`: allgemeiner Link, mehrfach nutzbar. `type=person`: einmaliger Link für eine verwaltete Person
+        (`personId` Pflicht; ältere aktive Links dieser Person werden widerrufen). Das Token wird nur in dieser Antwort ausgegeben.
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [type]
+              properties:
+                type: { type: string, enum: [event, person] }
+                personId: { type: integer }
+                expiresInDays: { type: integer, minimum: 1, maximum: 90, default: 7 }
+      responses:
+        '201':
+          description: Erstellt
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CreatedInvitation' }
+        '409': { description: PERSON_ALREADY_LINKED, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+
+  /events/{eventId}/invitations/{invitationId}:
+    parameters:
+      - $ref: '#/components/parameters/EventId'
+      - { name: invitationId, in: path, required: true, schema: { type: integer } }
+    delete:
+      tags: [Einladungen]
+      summary: Einladungslink widerrufen (nur Admin)
+      security: [{ bearerAuth: [] }]
+      responses:
+        '204': { description: Widerrufen }
+        '404': { description: INVITATION_NOT_FOUND, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+
+  /invitations/{token}:
+    parameters:
+      - { name: token, in: path, required: true, schema: { type: string } }
+    get:
+      tags: [Einladungen]
+      summary: Vorschau eines Einladungslinks (ohne Login)
+      responses:
+        '200':
+          description: Gültig
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  type: { type: string, enum: [event, person] }
+                  eventName: { type: string }
+                  personName: { type: string, nullable: true }
+                  expiresAt: { type: string, format: date-time }
+        '404': { description: INVITE_NOT_FOUND, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '410': { description: INVITE_EXPIRED, INVITE_REVOKED oder INVITE_USED, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+
+  /invitations/{token}/accept:
+    parameters:
+      - { name: token, in: path, required: true, schema: { type: string } }
+    post:
+      tags: [Einladungen]
+      summary: Einladung annehmen (angemeldeter User)
+      description: >
+        Event-Link: Beitritt als Helfer (`joined`) oder `already_member`.
+        Personen-Link: verknüpft den Account mit der Person (`linked`), führt eine bereits vorhandene eigene Person zusammen (`merged`)
+        oder meldet `already_linked`. Fehler: INVITE_* (410), PERSON_ALREADY_LINKED (409), MERGE_CONFLICTS (409).
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200':
+          description: Angenommen
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  eventId: { type: integer }
+                  personId: { type: integer }
+                  outcome: { type: string, enum: [joined, already_member, linked, merged, already_linked] }
+        '409': { description: Konflikt, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '410': { description: Link ungültig, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+
+  /events/{eventId}/dashboard:
+    parameters:
+      - $ref: '#/components/parameters/EventId'
+    get:
+      tags: [Dashboard]
+      summary: Dashboard (Deine Schichten, Deine Anfragen, bei Admins eingegangene Anfragen, Benachrichtigungen)
+      description: >
+        `personId` (nur Admins, nur Personen ohne Account) öffnet die Sicht einer verwalteten Person.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: personId, in: query, required: false, schema: { type: integer } }
+      responses:
+        '200':
+          description: Dashboard
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Dashboard' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /events/{eventId}/dashboard/badge:
+    parameters:
+      - $ref: '#/components/parameters/EventId'
+    get:
+      tags: [Dashboard]
+      summary: Zähler für das Dashboard-Icon (Admins - offene Helfer-Anfragen, alle - offene Admin-Anfragen an sie)
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200':
+          description: Zähler
+          content:
+            application/json:
+              schema: { type: object, properties: { count: { type: integer } } }
+
+  /events/{eventId}/notifications:
+    parameters:
+      - $ref: '#/components/parameters/EventId'
+    get:
+      tags: [Dashboard]
+      summary: Benachrichtigungen der eigenen (oder, als Admin, einer verwalteten) Person
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: personId, in: query, required: false, schema: { type: integer } }
+      responses:
+        '200':
+          description: Liste
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/NotificationList' }
+
+  /events/{eventId}/notifications/read-all:
+    parameters:
+      - $ref: '#/components/parameters/EventId'
+    post:
+      tags: [Dashboard]
+      summary: Alle Benachrichtigungen als gelesen markieren
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: personId, in: query, required: false, schema: { type: integer } }
+      responses:
+        '204': { description: OK }
+
+  /events/{eventId}/notifications/{notificationId}/read:
+    parameters:
+      - $ref: '#/components/parameters/EventId'
+      - { name: notificationId, in: path, required: true, schema: { type: integer } }
+    post:
+      tags: [Dashboard]
+      summary: Eine Benachrichtigung als gelesen markieren
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: personId, in: query, required: false, schema: { type: integer } }
+      responses:
+        '204': { description: OK }
+
+  /events/{eventId}/schichtplan/plan:
+    parameters:
+      - $ref: '#/components/parameters/EventId'
+    get:
+      tags: [Schichtplan]
+      summary: Gesamtplan - Kategorien, Raster, Blöcke, Plätze (für Listen- und Zeitleistenansicht)
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200':
+          description: Plan
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Plan' }
+
+  /events/{eventId}/schichtplan/categories:
+    parameters:
+      - $ref: '#/components/parameters/EventId'
+    post:
+      tags: [Schichtplan]
+      summary: Kategorie anlegen (nur Admin)
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [name], properties: { name: { type: string, maxLength: 100 } } }
+      responses:
+        '201': { description: Angelegt }
+        '409': { description: CATEGORY_EXISTS, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+
+  /events/{eventId}/schichtplan/categories/{categoryId}:
+    parameters:
+      - $ref: '#/components/parameters/EventId'
+      - { name: categoryId, in: path, required: true, schema: { type: integer } }
+    patch:
+      tags: [Schichtplan]
+      summary: Kategorie umbenennen oder sortieren (nur Admin)
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, properties: { name: { type: string }, sortOrder: { type: integer } } }
+      responses:
+        '200': { description: Aktualisiert }
+    delete:
+      tags: [Schichtplan]
+      summary: Kategorie löschen (nur Admin; mit Schichten nur mit confirm=true)
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: confirm, in: query, required: false, schema: { type: boolean } }
+      responses:
+        '204': { description: Gelöscht, betroffene Helfer werden informiert }
+        '409': { description: CATEGORY_HAS_SHIFTS (details - blocks, assigned), content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+
+  /events/{eventId}/schichtplan/categories/{categoryId}/grids:
+    parameters:
+      - $ref: '#/components/parameters/EventId'
+      - { name: categoryId, in: path, required: true, schema: { type: integer } }
+    post:
+      tags: [Schichtplan]
+      summary: Raster erzeugen (nur Admin)
+      description: >
+        Erzeugt aus Zeitraum, Schichtdauer und Plätzen pro Block die Schichtblöcke und Plätze.
+        Beispiel 08:00-12:00, 60 Minuten, 5 Plätze ergibt 4 Blöcke mit 20 Plätzen. Der Zeitraum muss sich ohne Rest teilen lassen
+        und innerhalb des Eventzeitraums liegen (sonst OUTSIDE_EVENT_PERIOD, 400).
+        Mehrere (auch versetzte) Raster pro Kategorie sind möglich. `leadSeats` markiert die ersten n Plätze jedes Blocks als Schichtleitung (zählt zu seatsPerBlock).
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [startAt, endAt, slotMinutes, seatsPerBlock]
+              properties:
+                startAt: { type: string, format: date-time }
+                endAt: { type: string, format: date-time }
+                slotMinutes: { type: integer, minimum: 5 }
+                seatsPerBlock: { type: integer, minimum: 1, maximum: 100 }
+                leadSeats: { type: integer, minimum: 0, default: 0 }
+      responses:
+        '201':
+          description: Erzeugt
+          content:
+            application/json:
+              schema: { type: object, properties: { id: { type: integer }, blocks: { type: integer }, slots: { type: integer } } }
+        '400': { $ref: '#/components/responses/ValidationError' }
+
+  /events/{eventId}/schichtplan/grids/{gridId}:
+    parameters:
+      - $ref: '#/components/parameters/EventId'
+      - { name: gridId, in: path, required: true, schema: { type: integer } }
+    delete:
+      tags: [Schichtplan]
+      summary: Raster mit allen Blöcken löschen (nur Admin; bei belegten Plätzen nur mit confirm=true)
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: confirm, in: query, required: false, schema: { type: boolean } }
+      responses:
+        '204': { description: Gelöscht }
+        '409': { description: GRID_HAS_ASSIGNMENTS, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+
+  /events/{eventId}/schichtplan/blocks/{blockId}:
+    parameters:
+      - $ref: '#/components/parameters/EventId'
+      - { name: blockId, in: path, required: true, schema: { type: integer } }
+    patch:
+      tags: [Schichtplan]
+      summary: Block anpassen - Zeit, Platzanzahl, Leitungsplätze (nur Admin)
+      description: >
+        Beim Verkleinern der Platzanzahl entfallen nur freie Plätze (BLOCK_SEATS_OCCUPIED, falls zu viele belegt sind).
+        Bei geänderter Zeit werden betroffene Helfer informiert.
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                startAt: { type: string, format: date-time }
+                endAt: { type: string, format: date-time }
+                seatCount: { type: integer }
+                leadSeats: { type: integer }
+      responses:
+        '204': { description: Aktualisiert }
+        '409': { description: BLOCK_SEATS_OCCUPIED, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+    delete:
+      tags: [Schichtplan]
+      summary: Block löschen (nur Admin; bei belegten Plätzen nur mit confirm=true)
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: confirm, in: query, required: false, schema: { type: boolean } }
+      responses:
+        '204': { description: Gelöscht }
+        '409': { description: BLOCK_HAS_ASSIGNMENTS, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+
+  /events/{eventId}/schichtplan/slots/{slotId}/request:
+    parameters:
+      - $ref: '#/components/parameters/EventId'
+      - $ref: '#/components/parameters/SlotId'
+    post:
+      tags: [Schichtplan]
+      summary: Sich in einen freien Platz eintragen (Status angefragt, Admins werden informiert)
+      description: Fehler SLOT_TAKEN (409), SHIFT_OVERLAP (409, Doppelbelegung ist für Helfer gesperrt).
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200': { $ref: '#/components/responses/SlotResult' }
+        '409': { $ref: '#/components/responses/SlotConflict' }
+
+  /events/{eventId}/schichtplan/slots/{slotId}/withdraw:
+    parameters:
+      - $ref: '#/components/parameters/EventId'
+      - $ref: '#/components/parameters/SlotId'
+    post:
+      tags: [Schichtplan]
+      summary: Eigene Anfrage oder Eintragung zurückziehen (Admins werden informiert)
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200': { $ref: '#/components/responses/SlotResult' }
+        '409': { $ref: '#/components/responses/SlotConflict' }
+
+  /events/{eventId}/schichtplan/slots/{slotId}/accept:
+    parameters:
+      - $ref: '#/components/parameters/EventId'
+      - $ref: '#/components/parameters/SlotId'
+    post:
+      tags: [Schichtplan]
+      summary: Admin-Anfrage annehmen (die Person selbst oder ein Admin stellvertretend für Personen ohne Account)
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { type: object, properties: { allowOverlap: { type: boolean, description: Nur für stellvertretende Admins } } }
+      responses:
+        '200': { $ref: '#/components/responses/SlotResult' }
+        '409': { $ref: '#/components/responses/SlotConflict' }
+
+  /events/{eventId}/schichtplan/slots/{slotId}/decline:
+    parameters:
+      - $ref: '#/components/parameters/EventId'
+      - $ref: '#/components/parameters/SlotId'
+    post:
+      tags: [Schichtplan]
+      summary: Admin-Anfrage ablehnen
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200': { $ref: '#/components/responses/SlotResult' }
+        '409': { $ref: '#/components/responses/SlotConflict' }
+
+  /events/{eventId}/schichtplan/slots/{slotId}/assign:
+    parameters:
+      - $ref: '#/components/parameters/EventId'
+      - $ref: '#/components/parameters/SlotId'
+    post:
+      tags: [Schichtplan]
+      summary: Person in einen freien Platz eintragen (nur Admin)
+      description: >
+        `mode=confirm` trägt sofort bestätigt ein, `mode=request` fragt an (die Person muss annehmen).
+        Bei Doppelbelegung antwortet die API mit SHIFT_OVERLAP (409). Mit `allowOverlap=true` darf der Admin sie nach Rückfrage erzwingen.
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [personId, mode]
+              properties:
+                personId: { type: integer }
+                mode: { type: string, enum: [request, confirm] }
+                allowOverlap: { type: boolean }
+      responses:
+        '200': { $ref: '#/components/responses/SlotResult' }
+        '409': { $ref: '#/components/responses/SlotConflict' }
+
+  /events/{eventId}/schichtplan/slots/{slotId}/unassign:
+    parameters:
+      - $ref: '#/components/parameters/EventId'
+      - $ref: '#/components/parameters/SlotId'
+    post:
+      tags: [Schichtplan]
+      summary: Person austragen (nur Admin; die Person erhält zwingend eine Benachrichtigung)
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200': { $ref: '#/components/responses/SlotResult' }
+        '409': { $ref: '#/components/responses/SlotConflict' }
+
+  /events/{eventId}/schichtplan/slots/{slotId}/approve:
+    parameters:
+      - $ref: '#/components/parameters/EventId'
+      - $ref: '#/components/parameters/SlotId'
+    post:
+      tags: [Schichtplan]
+      summary: Helfer-Anfrage bestätigen (nur Admin)
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { type: object, properties: { allowOverlap: { type: boolean } } }
+      responses:
+        '200': { $ref: '#/components/responses/SlotResult' }
+        '409': { $ref: '#/components/responses/SlotConflict' }
+
+  /events/{eventId}/schichtplan/slots/{slotId}/reject:
+    parameters:
+      - $ref: '#/components/parameters/EventId'
+      - $ref: '#/components/parameters/SlotId'
+    post:
+      tags: [Schichtplan]
+      summary: Helfer-Anfrage ablehnen (nur Admin)
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200': { $ref: '#/components/responses/SlotResult' }
+        '409': { $ref: '#/components/responses/SlotConflict' }
+
+components:
+  securitySchemes:
+    bearerAuth: { type: http, scheme: bearer, bearerFormat: JWT }
+  parameters:
+    EventId: { name: eventId, in: path, required: true, schema: { type: integer } }
+    SlotId: { name: slotId, in: path, required: true, schema: { type: integer } }
+  responses:
+    ValidationError: { description: VALIDATION_ERROR, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+    Unauthorized: { description: UNAUTHENTICATED oder TOKEN_INVALID, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+    Forbidden: { description: FORBIDDEN (Admin-Recht nötig), content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+    NotFound: { description: EVENT_NOT_FOUND (auch für Nicht-Mitglieder), content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+    SlotResult:
+      description: Neuer Zustand des Platzes
+      content:
+        application/json:
+          schema: { type: object, properties: { slotId: { type: integer }, status: { $ref: '#/components/schemas/SlotStatus' } } }
+    SlotConflict:
+      description: SLOT_TAKEN, SLOT_CHANGED, INVALID_STATE oder SHIFT_OVERLAP (details.conflicts listet die überlappenden Schichten)
+      content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+    RateLimited: { description: RATE_LIMITED, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+  schemas:
+    Error:
+      type: object
+      required: [code, message]
+      properties:
+        code: { type: string, example: VALIDATION_ERROR }
+        message: { type: string }
+        details: {}
+    Role: { type: string, enum: [helper, admin] }
+    User:
+      type: object
+      properties: { id: { type: integer }, email: { type: string }, displayName: { type: string } }
+    RegisterRequest:
+      type: object
+      required: [email, password, displayName]
+      properties:
+        email: { type: string, format: email }
+        password: { type: string, minLength: 8, maxLength: 72 }
+        displayName: { type: string, maxLength: 100 }
+    LoginRequest:
+      type: object
+      required: [email, password]
+      properties: { email: { type: string }, password: { type: string } }
+    RefreshRequest:
+      type: object
+      required: [refreshToken]
+      properties: { refreshToken: { type: string } }
+    TokenPair:
+      type: object
+      properties:
+        accessToken: { type: string }
+        refreshToken: { type: string }
+        tokenType: { type: string, example: Bearer }
+        expiresIn: { type: integer, description: Gültigkeit des Access-Tokens in Sekunden }
+    AuthResponse:
+      allOf:
+        - $ref: '#/components/schemas/TokenPair'
+        - type: object
+          properties: { user: { $ref: '#/components/schemas/User' } }
+    EventSummary:
+      type: object
+      properties:
+        id: { type: integer }
+        name: { type: string }
+        timezone: { type: string, example: Europe/Berlin }
+        dayStartTime: { type: string, example: '16:00' }
+        startAt: { type: string, format: date-time, nullable: true, description: Beginn des Events }
+        endAt: { type: string, format: date-time, nullable: true, description: Ende des Events }
+        location: { type: string, nullable: true, description: Ort }
+        role: { $ref: '#/components/schemas/Role' }
+        personId: { type: integer, nullable: true }
+    ModuleState:
+      type: object
+      properties:
+        key: { type: string }
+        label: { type: string }
+        required: { type: boolean }
+        enabled: { type: boolean }
+    EventDetail:
+      allOf:
+        - $ref: '#/components/schemas/EventSummary'
+        - type: object
+          properties:
+            description: { type: string, nullable: true }
+            createdAt: { type: string, format: date-time }
+            modules: { type: array, items: { $ref: '#/components/schemas/ModuleState' } }
+    CreateEventRequest:
+      type: object
+      required: [name]
+      properties:
+        name: { type: string, maxLength: 120 }
+        timezone: { type: string, example: Europe/Berlin }
+        dayStartTime: { type: string, example: '16:00' }
+        startAt: { type: string, format: date-time, nullable: true, description: Beginn und Ende nur gemeinsam }
+        endAt: { type: string, format: date-time, nullable: true }
+        location: { type: string, maxLength: 200, nullable: true }
+        description: { type: string, maxLength: 2000, nullable: true }
+    UpdateEventRequest:
+      type: object
+      description: >
+        Beginn und Ende nur gemeinsam setzen oder löschen (null). Liegen Schichtblöcke außerhalb des neuen Zeitraums,
+        antwortet die API mit EVENT_PERIOD_CONFLICT (409).
+      properties:
+        name: { type: string }
+        timezone: { type: string }
+        dayStartTime: { type: string }
+        startAt: { type: string, format: date-time, nullable: true }
+        endAt: { type: string, format: date-time, nullable: true }
+        location: { type: string, maxLength: 200, nullable: true }
+        description: { type: string, maxLength: 2000, nullable: true }
+    Member:
+      type: object
+      properties:
+        userId: { type: integer }
+        personId: { type: integer, nullable: true }
+        displayName: { type: string }
+        role: { $ref: '#/components/schemas/Role' }
+        email: { type: string, description: Nur für Admins }
+    Person:
+      type: object
+      properties:
+        id: { type: integer }
+        displayName: { type: string }
+        hasAccount: { type: boolean }
+        isMe: { type: boolean }
+        role:
+          description: Nur für Admins sichtbar
+          nullable: true
+          allOf: [{ $ref: '#/components/schemas/Role' }]
+        invitation:
+          description: Aktiver personenbezogener Link (nur für Admins sichtbar)
+          nullable: true
+          type: object
+          properties: { id: { type: integer }, expiresAt: { type: string, format: date-time } }
+    Invitation:
+      type: object
+      properties:
+        id: { type: integer }
+        type: { type: string, enum: [event, person] }
+        personId: { type: integer, nullable: true }
+        personName: { type: string, nullable: true }
+        status: { type: string, enum: [active, used, revoked, expired] }
+        expiresAt: { type: string, format: date-time }
+        createdAt: { type: string, format: date-time }
+        usedAt: { type: string, format: date-time, nullable: true }
+    CreatedInvitation:
+      allOf:
+        - $ref: '#/components/schemas/Invitation'
+        - type: object
+          properties:
+            token: { type: string, description: Nur in dieser Antwort enthalten }
+            url: { type: string, example: 'http://localhost:4200/einladung/<token>' }
+    SlotStatus: { type: string, enum: [free, requested_by_helper, requested_by_admin, confirmed] }
+    SlotPerson:
+      type: object
+      nullable: true
+      properties: { id: { type: integer }, displayName: { type: string } }
+    TeamSlot:
+      type: object
+      properties:
+        slotId: { type: integer }
+        position: { type: integer }
+        isLead: { type: boolean }
+        status: { $ref: '#/components/schemas/SlotStatus' }
+        person: { $ref: '#/components/schemas/SlotPerson' }
+    SlotEntry:
+      type: object
+      properties:
+        slotId: { type: integer }
+        blockId: { type: integer }
+        category: { type: object, properties: { id: { type: integer }, name: { type: string } } }
+        startAt: { type: string, format: date-time }
+        endAt: { type: string, format: date-time }
+        isLead: { type: boolean }
+        status: { $ref: '#/components/schemas/SlotStatus' }
+        person: { $ref: '#/components/schemas/SlotPerson' }
+        kind: { type: string, enum: [offer, pending], description: Nur in requests }
+        team: { type: array, items: { $ref: '#/components/schemas/TeamSlot' } }
+    NotificationList:
+      type: object
+      properties:
+        unread: { type: integer }
+        items:
+          type: array
+          items:
+            type: object
+            properties:
+              id: { type: integer }
+              type: { type: string, description: 'slot_requested, slot_withdrawn, slot_request_approved, slot_request_rejected, slot_offered, slot_assigned, slot_unassigned, slot_offer_accepted, slot_offer_declined, shift_changed, shift_removed' }
+              payload: { type: object }
+              readAt: { type: string, format: date-time, nullable: true }
+              createdAt: { type: string, format: date-time }
+    Dashboard:
+      type: object
+      properties:
+        person: { type: object, properties: { id: { type: integer }, displayName: { type: string }, hasAccount: { type: boolean }, isMe: { type: boolean } } }
+        shifts: { type: array, items: { $ref: '#/components/schemas/SlotEntry' } }
+        requests: { type: array, items: { $ref: '#/components/schemas/SlotEntry' } }
+        incoming: { type: array, description: Nur für Admins - Helfer-Anfragen im Event, items: { $ref: '#/components/schemas/SlotEntry' } }
+        notifications: { $ref: '#/components/schemas/NotificationList' }
+    Plan:
+      type: object
+      properties:
+        meId: { type: integer, nullable: true }
+        categories:
+          type: array
+          items:
+            type: object
+            properties:
+              id: { type: integer }
+              name: { type: string }
+              sortOrder: { type: integer }
+              grids:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    id: { type: integer }
+                    startAt: { type: string, format: date-time }
+                    endAt: { type: string, format: date-time }
+                    slotMinutes: { type: integer }
+                    seatsPerBlock: { type: integer }
+                    leadSeats: { type: integer }
+                    blocks:
+                      type: array
+                      items:
+                        type: object
+                        properties:
+                          id: { type: integer }
+                          startAt: { type: string, format: date-time }
+                          endAt: { type: string, format: date-time }
+                          seatCount: { type: integer }
+                          slots:
+                            type: array
+                            items:
+                              type: object
+                              properties:
+                                id: { type: integer }
+                                position: { type: integer }
+                                isLead: { type: boolean }
+                                status: { $ref: '#/components/schemas/SlotStatus' }
+                                person: { $ref: '#/components/schemas/SlotPerson' }
