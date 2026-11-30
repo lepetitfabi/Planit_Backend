@@ -17,6 +17,8 @@ import { schichtplanRouter } from './modules/schichtplan/schichtplan.routes';
 
 export function createApp() {
   const app = express();
+  // Genau ein Reverse Proxy (z. B. nginx) davor: nötig, damit das Rate-Limit die echte Client-IP sieht
+  app.set('trust proxy', 1);
   app.disable('x-powered-by');
 
   // Genau eine zentrale CORS-Konfiguration (Allowlist aus der Umgebung)
